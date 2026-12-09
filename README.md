@@ -18,8 +18,9 @@ Funciona en cualquier teléfono, sin internet y sin crear cuenta. Los datos se q
 3. Reponer calcula cuánto se vende por día y avisa qué se está acabando.
 4. Si escribe cuánta plata tiene hoy, REPIQ reparte ese dinero: primero lo agotado y lo que se acaba antes.
 5. La pantalla Pedido agrupa por proveedor y abre WhatsApp con el pedido escrito.
+6. Con el costo de cada producto y el % de ganancia, REPIQ arma la lista de precios de venta en dólares y en bolívares, lista para mandar por WhatsApp.
 
-No registra ventas, no cobra y no factura: solo hace el pedido.
+No registra ventas, no cobra y no factura.
 
 ## Derechos
 

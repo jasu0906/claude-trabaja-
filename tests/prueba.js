@@ -327,6 +327,30 @@ function servir() {
   await p6.evaluate(() => { S.presupuesto = { monto: 50, moneda: 'usd', fecha: '2026-11-11' }; pintar(); });
   assert.strictEqual(await p6.inputValue('#presu'), '', 'la plata de ayer no cuenta hoy');
 
+  // Lista de precios de venta: costo + 30 % por defecto, redondeado a 5 céntimos y a 1 Bs
+  await p6.click('[data-tab="productos"]'); await p6.click('[data-acc="verPrecios"]');
+  let lp = await texto(p6, '#capa');
+  assert.ok(lp.includes('Escribe la tasa del día') && lp.includes('$1,45'), lp); // harina: 1,10 × 1,3 = 1,43 -> 1,45
+  await p6.click('[data-acc="cerrar"]');
+  await p6.click('[data-tab="ajustes"]');
+  await p6.fill('#aTasa', '40'); await p6.press('#aTasa', 'Tab');
+  await p6.fill('#aGan', 'abc'); await p6.press('#aGan', 'Tab');
+  assert.strictEqual(await p6.evaluate(() => S.ganancia), 30, 'una ganancia inválida no se guarda');
+  await p6.fill('#aGan', '25'); await p6.press('#aGan', 'Tab');
+  assert.strictEqual(await p6.evaluate(() => S.ganancia), 25);
+  await p6.click('[data-tab="productos"]');
+  await p6.click('.fila-prod:has-text("Café 250 g")'); await p6.fill('#pGan', '40'); await p6.click('#fProd button[type=submit]');
+  await p6.click('[data-acc="verPrecios"]');
+  const mp = decodeURIComponent((await p6.locator('#capa a[href^="https://wa.me/?text="]').getAttribute('href')).split('?text=')[1]);
+  assert.ok(mp.startsWith('Precios de Bodega de ejemplo - jueves 12 de noviembre\nTasa: Bs 40,00\n'), mp);
+  assert.ok(mp.includes('- Café 250 g: $4,10 · Bs 164') && mp.includes('- Harina de maíz 1 kg: $1,40 · Bs 56'), mp); // 2,90 × 1,4 = 4,06 -> 4,10; 1,10 × 1,25 = 1,375 -> 1,40
+  assert.ok((await texto(p6, '#capa')).includes('40% de ganancia'));
+  await p6.click('[data-acc="cerrar"]');
+  const resp6 = await p6.evaluate(() => sanear(JSON.parse(JSON.stringify(S))));
+  assert.deepStrictEqual([resp6.ganancia, resp6.productos.find(p => p.nombre === 'Café 250 g').ganancia], [25, 40], 'el respaldo guarda la ganancia');
+  await p6.click('.fila-prod:has-text("Café 250 g")'); await p6.fill('#pGan', ''); await p6.click('#fProd button[type=submit]');
+  assert.strictEqual(await p6.evaluate(() => 'ganancia' in S.productos.find(p => p.nombre === 'Café 250 g')), false, 'vacío vuelve a la ganancia general');
+
   // 11. Datos guardados por la versión anterior se conservan; datos dañados no rompen la app
   const viejo = JSON.stringify({ ejemplo: false, bodega: 'Bodega Vieja', tasa: 36.5, cobertura: 7, telefonos: { 'La Central': '584120000000' }, registro: { inicio: '2026-10-01', pedidos: 3 },
     productos: [{ id: 'a1', nombre: 'Harina', proveedor: 'La Central', costo: 1.1, entrega: 2, empaque: 20, porRecibir: 20, pendiente: { fecha: '2026-11-10', cantidad: 40 },
