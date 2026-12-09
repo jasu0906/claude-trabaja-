@@ -176,6 +176,11 @@ textarea{min-height:92px;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace}
 /* Lista de productos */
 .fila-prod{display:flex;gap:12px;align-items:center;width:100%;padding:14px 16px;border:0;border-top:1px solid var(--linea);background:none;text-align:left}
 .fila-prod:first-child{border-top:0}
+.precio{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--linea)}
+.precio:first-child{border-top:0}
+.precio b{font-weight:600;overflow-wrap:anywhere;min-width:0}
+.precio span{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.precio small{display:block;font-weight:400;color:var(--tenue);font-size:.86rem}
 .fila-prod:hover{background:var(--sup2)}
 .fila-prod .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .fila-prod .t b{overflow-wrap:anywhere;line-height:1.3}
@@ -307,7 +312,7 @@ details[open] summary{margin-bottom:12px}
 
 <script>
 'use strict';
-var KEY='reponer.v1', K_BIEN='reponer.bienvenida', K_TEMA='reponer.tema', VERSION='3.0', SEGURIDAD=2, DIAS_AVISO=5;
+var KEY='reponer.v1', K_BIEN='reponer.bienvenida', K_TEMA='reponer.tema', VERSION='3.1', SEGURIDAD=2, DIAS_AVISO=5, GANANCIA=30;
 var SITIO='https://jasu0906.github.io/claude-trabaja-/';
 var CONTACTO=window.REPONER_CONTACTO||{};
 
@@ -382,7 +387,7 @@ function ejemplo(){
   var h=hoyISO(), f=[sumarDias(h,-14),sumarDias(h,-7),sumarDias(h,-2)];
   function p(nombre,prov,costo,entrega,emp,s,rec){ return {id:uid(),nombre:nombre,proveedor:prov,costo:costo,entrega:entrega,empaque:emp,
     conteos:[{fecha:f[0],stock:s[0],recibido:0},{fecha:f[1],stock:s[1],recibido:rec[0]},{fecha:f[2],stock:s[2],recibido:rec[1]}]}; }
-  return {ejemplo:true,bodega:'Bodega de ejemplo',tasa:0,cobertura:7,telefonos:{},minimos:{},catalogos:{},registro:{inicio:f[0],pedidos:0},productos:[
+  return {ejemplo:true,bodega:'Bodega de ejemplo',tasa:0,cobertura:7,ganancia:GANANCIA,telefonos:{},minimos:{},catalogos:{},registro:{inicio:f[0],pedidos:0},productos:[
     p('Harina de maíz 1 kg','Distribuidora La Central',1.10,2,20,[40,22,6],[20,20]),
     p('Arroz 1 kg','Distribuidora La Central',1.25,2,24,[30,34,20],[24,0]),
     p('Pasta 500 g','Distribuidora La Central',0.85,2,12,[24,15,9],[0,0]),
@@ -397,13 +402,13 @@ function ejemplo(){
     {id:uid(),nombre:'Luisa',tel:'',movs:[{fecha:f[0],tipo:'fio',usd:10,nota:''},{fecha:f[1],tipo:'pago',usd:10,nota:''}]}
   ]};
 }
-function vacio(){ return {ejemplo:false,bodega:'',tasa:0,cobertura:7,telefonos:{},minimos:{},catalogos:{},registro:{inicio:hoyISO(),pedidos:0,dias:[hoyISO()]},productos:[],fiado:[]}; }
+function vacio(){ return {ejemplo:false,bodega:'',tasa:0,cobertura:7,ganancia:GANANCIA,telefonos:{},minimos:{},catalogos:{},registro:{inicio:hoyISO(),pedidos:0,dias:[hoyISO()]},productos:[],fiado:[]}; }
 function objeto(o){ return o&&typeof o==='object'&&!Array.isArray(o)?o:{}; }
 /* Revisa unos datos guardados o pegados y los deja en una forma segura. Devuelve null si no son datos de REPIQ. */
 function sanear(o){
   if(!o||typeof o!=='object'||!Array.isArray(o.productos)) return null;
   var reg=objeto(o.registro), vistos={};
-  var r={ejemplo:!!o.ejemplo,bodega:typeof o.bodega==='string'?o.bodega:'',tasa:num(o.tasa,0),cobertura:Math.max(1,Math.round(num(o.cobertura,7)))||7,
+  var r={ejemplo:!!o.ejemplo,bodega:typeof o.bodega==='string'?o.bodega:'',tasa:num(o.tasa,0),cobertura:Math.max(1,Math.round(num(o.cobertura,7)))||7,ganancia:Math.min(500,num(o.ganancia,GANANCIA)),
     telefonos:objeto(o.telefonos),minimos:objeto(o.minimos),catalogos:objeto(o.catalogos),
     registro:{inicio:esFecha(reg.inicio)?reg.inicio:hoyISO(),pedidos:Math.round(num(reg.pedidos,0)),dias:(Array.isArray(reg.dias)?reg.dias:[]).filter(esFecha).slice(-60)},productos:[],fiado:[]};
   o.productos.forEach(function(p){
@@ -415,6 +420,7 @@ function sanear(o){
     if(num(p.porRecibir,0)>0) q.porRecibir=num(p.porRecibir,0);
     if(p.pendiente&&esFecha(p.pendiente.fecha)) q.pendiente={fecha:p.pendiente.fecha,cantidad:num(p.pendiente.cantidad,0)};
     if(typeof p.cat==='string') q.cat=p.cat;
+    if(p.ganancia!=null&&num(p.ganancia,null)!==null) q.ganancia=Math.min(500,num(p.ganancia,0));
     r.productos.push(q);
   });
   var vistosF={};
@@ -466,6 +472,25 @@ function pedidos(){ return plan().grupos; }
 function mensaje(prov,items){
   var total=0, l=items.map(function(x){ total+=x.cant*x.p.costo; return '- '+cant(x.cant)+' × '+x.p.nombre; });
   return 'Hola, '+prov+'. Pedido'+(S.bodega?' de '+S.bodega:'')+':\n'+l.join('\n')+'\nTotal estimado: '+usd(total);
+}
+/* Precio de venta: costo más el % de ganancia (el del producto o el general). El dólar se redondea hacia arriba a 5 céntimos y el bolívar a 1 Bs. */
+function gananciaDe(p){ return p.ganancia!=null?p.ganancia:S.ganancia; }
+function precioVenta(p){ if(!(p.costo>0)) return null; var u=Math.ceil(Math.round(p.costo*(1+gananciaDe(p)/100)*1e6)/5e4)*0.05; u=Math.round(u*100)/100;
+  return {usd:u,bs:S.tasa>0?Math.ceil(Math.round(u*S.tasa*100)/100):null}; }
+function listaPrecios(){ return S.productos.filter(function(p){ return p.costo>0; }).sort(function(a,b){ return sinTildes(a.nombre)<sinTildes(b.nombre)?-1:1; }).map(function(p){ return {p:p,v:precioVenta(p)}; }); }
+function mensajePrecios(){
+  return 'Precios'+(S.bodega?' de '+S.bodega:'')+' - '+fechaLarga(hoyISO())+(S.tasa>0?'\nTasa: '+bs(S.tasa):'')+'\n'+
+    listaPrecios().map(function(x){ return '- '+x.p.nombre+': '+usd(x.v.usd)+(x.v.bs!=null?' · Bs '+miles(x.v.bs,0):''); }).join('\n');
+}
+function hojaPrecios(){
+  var l=listaPrecios(), sin=S.productos.length-l.length;
+  abrir('<div class="hoja-cab"><h2>Lista de precios</h2><button class="cerrar" data-acc="cerrar" aria-label="Cerrar" data-foco>'+ic('cerrar')+'</button></div>'+
+    (l.length?'<p class="nota">Costo más '+miles(S.ganancia,S.ganancia%1?1:0)+'% de ganancia'+(S.tasa>0?', a la tasa de '+bs(S.tasa):'. Escribe la tasa del día en Ajustes para ver los precios en bolívares')+'. Cambia el % en Ajustes o en cada producto.</p>'+
+      '<div id="listaPrecios">'+l.map(function(x){ var g=x.p.ganancia!=null;
+        return '<div class="precio"><b>'+esc(x.p.nombre)+'<small>Costo '+usd(x.p.costo)+(g?' · '+miles(x.p.ganancia,x.p.ganancia%1?1:0)+'% de ganancia':'')+'</small></b><span><b>'+usd(x.v.usd)+'</b>'+(x.v.bs!=null?'<small>Bs '+miles(x.v.bs,0)+'</small>':'')+'</span></div>'; }).join('')+'</div>'+
+      (sin?'<p class="nota">'+pl(sin,'producto no aparece','productos no aparecen')+' porque no '+(sin===1?'tiene':'tienen')+' costo.</p>':'')+
+      '<div class="fila-b" style="margin-top:14px"><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text='+encodeURIComponent(mensajePrecios())+'">'+ic('chat','s')+'Enviar por WhatsApp</a><button class="btn sec" data-acc="copiarPrecios">'+ic('copiar','s')+'Copiar lista</button></div>'
+    :'<p class="sub">Para calcular precios, escribe el costo de tus productos. Abre cada producto en la pestaña Productos.</p><button class="btn ancho" data-acc="cerrar">Entendido</button>'));
 }
 function diasUso(n){ var h=hoyISO(); return (S.registro.dias||[]).filter(function(d){ var x=dias(d,h); return x>=0&&x<n; }).length; }
 function informe(){
@@ -680,7 +705,7 @@ function vistaProductos(an){
   var rapida=rap.length?'<div class="tarjeta p"><details'+(S.productos.length?'':' open')+'><summary>'+ic('mas','s')+'Agregar de la lista rápida</summary><p class="nota" style="margin-bottom:12px">Toca los que vendes. Después abre cada uno para poner proveedor, costo y cuántas hay.</p><div class="chips">'+
     rap.map(function(n){return '<button data-acc="rapido" data-nombre="'+esc(n)+'">'+esc(n)+'</button>';}).join('')+'</div></details></div>':'';
   if(!S.productos.length) return html+vacioHTML('caja','Empieza por lo que más vendes','Harina, arroz, aceite, café… Con 10 productos ya resuelves la mayor parte.','<button class="btn" data-acc="nuevo">'+ic('mas','s')+'Agregar producto</button>')+rapida;
-  html+='<button class="btn ancho" data-acc="nuevo">'+ic('mas','s')+'Agregar producto</button>';
+  html+='<div class="fila-b"><button class="btn" data-acc="nuevo">'+ic('mas','s')+'Agregar producto</button><button class="btn sec" data-acc="verPrecios">'+ic('plata','s')+'Lista de precios</button></div>';
   if(S.productos.length>5) html+='<div class="buscar">'+ic('buscar')+'<input type="search" id="buscarProd" placeholder="Buscar producto o proveedor" aria-label="Buscar producto o proveedor" autocomplete="off" value="'+esc(filtro.productos)+'"></div>';
   html+='<div class="tarjeta" id="listaProd">'+an.map(function(x){ var falta=!x.p.proveedor||!x.p.costo;
     return '<button class="fila-prod" data-acc="editar" data-id="'+x.p.id+'" data-nombre="'+esc((x.p.nombre+' '+x.p.proveedor).toLowerCase())+'"><div class="t"><b>'+esc(x.p.nombre)+'</b><small>'+esc(x.p.proveedor||'Sin proveedor')+' · '+usd(x.p.costo)+
@@ -697,7 +722,8 @@ function vistaAjustes(){
     '<div class="tarjeta p"><h2>Tu negocio</h2><div class="campos">'+
     '<label class="campo todo">Nombre del negocio<input id="aBodega" data-aj="bodega" autocomplete="off" maxlength="60" value="'+esc(S.bodega)+'" placeholder="Abasto La Esquina"><small>Aparece en el mensaje del pedido.</small></label>'+
     '<label class="campo">Tasa del día<input id="aTasa" data-aj="tasa" inputmode="decimal" autocomplete="off" value="'+(S.tasa?miles(S.tasa,2):'')+'" placeholder="Sin tasa"><small>Bolívares por 1 dólar.</small></label>'+
-    '<label class="campo">Días que cubre cada pedido<input id="aCob" data-aj="cobertura" inputmode="numeric" autocomplete="off" value="'+S.cobertura+'"><small>Más días, pedidos más grandes.</small></label></div>'+
+    '<label class="campo">Días que cubre cada pedido<input id="aCob" data-aj="cobertura" inputmode="numeric" autocomplete="off" value="'+S.cobertura+'"><small>Más días, pedidos más grandes.</small></label>'+
+    '<label class="campo">Ganancia sobre el costo<input id="aGan" data-aj="ganancia" inputmode="decimal" autocomplete="off" value="'+miles(S.ganancia,S.ganancia%1?1:0)+'"><small>En %. Para la lista de precios.</small></label></div>'+
     '<p class="nota">Los cambios se guardan solos. La tasa la escribes tú: REPIQ no la busca en internet.</p></div>';
   if(pv.length) html+='<div class="tarjeta p"><h2>WhatsApp de tus proveedores</h2><p class="nota">Con el número guardado, “Enviar por WhatsApp” abre directo su chat. Escríbelo con código de país.</p>'+pv.map(function(n,i){
     return '<label class="campo">'+esc(n)+'<input id="tel-'+i+'" inputmode="tel" autocomplete="off" data-tel="'+esc(n)+'" value="'+esc(S.telefonos[n]||'')+'" placeholder="58 412 0000000"></label>'; }).join('')+'</div>';
@@ -753,6 +779,7 @@ function formProducto(id){
     '<label class="campo">Costo por unidad<input id="pCosto" inputmode="decimal" autocomplete="off" value="'+(e&&e.costo?miles(e.costo,2):'')+'" placeholder="0,00"><small>En dólares. Lo que te cuesta a ti.</small></label>'+
     '<label class="campo">Días que tarda en llegar<input id="pEntrega" inputmode="numeric" autocomplete="off" value="'+(e?e.entrega:'')+'" placeholder="2"><small>Desde que pides.</small></label>'+
     '<label class="campo">Unidades por empaque<input id="pEmp" inputmode="numeric" autocomplete="off" value="'+(e?e.empaque:'')+'" placeholder="1"><small>Cuántas trae el bulto.</small></label>'+
+    '<label class="campo">Ganancia (%)<input id="pGan" inputmode="decimal" autocomplete="off" value="'+(e&&e.ganancia!=null?miles(e.ganancia,e.ganancia%1?1:0):'')+'" placeholder="'+miles(S.ganancia,S.ganancia%1?1:0)+'"><small>Vacío: la de Ajustes.</small></label>'+
     (e?'':'<label class="campo">Cuántas hay hoy<input id="pStock" inputmode="decimal" autocomplete="off" placeholder="Opcional"><small>Tu primer conteo.</small></label>')+
     '</div><datalist id="provs">'+proveedores().map(function(n){return '<option value="'+esc(n)+'">';}).join('')+'</datalist>'+
     '<div class="fila-b" style="margin-top:16px"><button class="btn" type="submit">'+(e?'Guardar cambios':'Agregar producto')+'</button></div>'+
@@ -842,6 +869,8 @@ document.addEventListener('click',function(ev){
   else if(a==='borrarVecino'){ var cb=vecino(id); if(!cb) return;
     confirmar({titulo:'¿Borrar a '+cb.nombre+'?',texto:'Se borran todas sus anotaciones de fiado. No se puede deshacer.',ok:'Sí, borrar',peligro:true,si:function(){ S.fiado=S.fiado.filter(function(c){return c.id!==id;}); if(guardar()) toast('Vecino borrado'); pintar(); }}); }
   else if(a==='nuevo'){ formProducto(null); }
+  else if(a==='verPrecios'){ hojaPrecios(); }
+  else if(a==='copiarPrecios'){ copiar(mensajePrecios(),'Lista de precios copiada'); }
   else if(a==='editar'){ formProducto(id); }
   else if(a==='rapido'){
     S.productos.push({id:uid(),nombre:t.dataset.nombre,proveedor:'',costo:0,entrega:2,empaque:1,conteos:[]});
@@ -906,6 +935,7 @@ document.addEventListener('change',function(ev){
   if(i.dataset.aj){
     if(i.dataset.aj==='bodega') S.bodega=i.value.trim();
     else if(i.dataset.aj==='tasa'){ var ta=i.value.trim()===''?0:num(i.value,null); if(ta===null){ i.classList.add('mal'); toast('Escribe la tasa solo con números.','alerta'); return; } S.tasa=ta; i.value=ta?miles(ta,2):''; }
+    else if(i.dataset.aj==='ganancia'){ var ga=num(i.value,null); if(ga===null||ga>500){ i.classList.add('mal'); toast('Escribe la ganancia como un número entre 0 y 500.','alerta'); i.value=miles(S.ganancia,S.ganancia%1?1:0); return; } S.ganancia=ga; i.value=miles(ga,ga%1?1:0); }
     else if(i.dataset.aj==='cobertura'){ var co=Math.round(num(i.value,0)); if(co<1||co>60){ i.classList.add('mal'); toast('Escribe un número de días entre 1 y 60.','alerta'); i.value=S.cobertura; return; } S.cobertura=co; i.value=co; }
     if(guardar()) toast('Guardado'); $('negocio').textContent=S.bodega||'';
   }
@@ -924,14 +954,15 @@ document.addEventListener('submit',function(ev){
   var id=ev.target.dataset.id, nombre=$('pNombre').value.trim(), err=$('ePNombre');
   var repetido=S.productos.filter(function(x){ return x.id!==id&&x.nombre.toLowerCase()===nombre.toLowerCase(); })[0];
   if(!nombre||repetido){ err.textContent=nombre?'Ya tienes un producto con ese nombre.':'Escribe el nombre del producto.'; err.hidden=false; $('pNombre').classList.add('mal'); $('pNombre').focus(); return; }
-  var campos=[['pCosto','El costo'],['pEntrega','Los días'],['pEmp','El empaque']].concat(id?[]:[['pStock','La cantidad']]);
+  var campos=[['pCosto','El costo'],['pEntrega','Los días'],['pEmp','El empaque'],['pGan','La ganancia']].concat(id?[]:[['pStock','La cantidad']]);
   for(var c=0;c<campos.length;c++){ var el=$(campos[c][0]); if(el.value.trim()!==''&&num(el.value,null)===null){ el.classList.add('mal'); el.focus(); toast(campos[c][1]+' debe ser un número.','alerta'); return; } }
   var d={nombre:nombre,proveedor:$('pProv').value.trim(),costo:num($('pCosto').value,0),entrega:Math.min(60,Math.round(num($('pEntrega').value,2))),empaque:Math.max(1,Math.round(num($('pEmp').value,1)))};
+  var gt=$('pGan').value.trim(), gn=gt===''?null:Math.min(500,num(gt,0));
   var msg;
-  if(id){ var p=prod(id); if(!p){ cerrar(); return; } var antes=p.proveedor; for(var k in d) p[k]=d[k];
+  if(id){ var p=prod(id); if(!p){ cerrar(); return; } var antes=p.proveedor; for(var k in d) p[k]=d[k]; if(gn===null) delete p.ganancia; else p.ganancia=gn;
     if(antes&&d.proveedor&&antes!==d.proveedor&&proveedores().indexOf(antes)<0){ if(S.telefonos[antes]&&!S.telefonos[d.proveedor]) S.telefonos[d.proveedor]=S.telefonos[antes]; if(S.minimos[antes]&&!S.minimos[d.proveedor]) S.minimos[d.proveedor]=S.minimos[antes]; }
     msg='Cambios guardados'; }
-  else { d.id=uid(); d.conteos=[]; var s=$('pStock').value.trim(); if(s!=='') d.conteos.push({fecha:hoyISO(),stock:num(s,0),recibido:0}); S.productos.push(d); msg='Producto agregado'; }
+  else { d.id=uid(); d.conteos=[]; if(gn!==null) d.ganancia=gn; var s=$('pStock').value.trim(); if(s!=='') d.conteos.push({fecha:hoyISO(),stock:num(s,0),recibido:0}); S.productos.push(d); msg='Producto agregado'; }
   S.ejemplo=false; var ok=guardar(); cerrar(); pintar(); if(ok) toast(msg);
 });
 window.addEventListener('scroll',function(){ $('barra').classList.toggle('sombra',window.scrollY>4); },{passive:true});
