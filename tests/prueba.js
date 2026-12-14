@@ -330,6 +330,7 @@ function servir() {
   await p6.fill('#presu', '1.500'); await p6.press('#presu', 'Enter');
   assert.deepStrictEqual(await p6.evaluate(() => [S.presupuesto.monto, S.presupuesto.moneda]), [1500, 'bs'], '"1.500" bolívares son mil quinientos');
   assert.strictEqual(await p6.inputValue('#presu'), '1.500');
+  await p6.evaluate(() => { S.tasa = 0; delete S.presupuesto; monedaPresu = 'usd'; guardar(); pintar(); });
 
   // Orden de compra editable: cantidad y precio por producto, quitar, volver a poner y agregar
   const p7 = await nuevo('2026-11-12'); await p7.goto(BASE); await p7.click('[data-acc="bienSaltar"]');
