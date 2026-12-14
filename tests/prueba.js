@@ -50,7 +50,7 @@ function servir() {
       quieto: analizar({ entrega: 2, conteos: [{ fecha: '2026-11-01', stock: 9 }, { fecha: '2026-11-10', stock: 9 }] }, cfg, '2026-11-12'),
       guia: analizar({ entrega: 2, empaque: 20, conteos: [{ fecha: '2026-11-02', stock: 40, recibido: 0 }, { fecha: '2026-11-09', stock: 20, recibido: 20 }] }, cfg, '2026-11-09'),
       atraso: analizar({ entrega: 2, pendiente: { fecha: '2026-11-10', cantidad: 5 }, conteos: [] }, cfg, '2026-11-17'),
-      nums: [num('1,5', null), num('1.5', null), num('1.234,50', null), num('1,234.50', null), num('', null), num('abc', null), num('-3', null), num(' 12 ', null), num('1.234.567', null)],
+      nums: [num('1,5', null), num('1.5', null), num('1.234,50', null), num('1,234.50', null), num('', null), num('abc', null), num('-3', null), num(' 12 ', null), num('1.234.567', null), num('1.500', null), num('12.000', null), num('0.500', null), num(1.125, null)],
       dinero: [usd(1234.5), usd(0), bs(4400), cant(2.5), cant(40), cant(1234)],
       fechas: [fechaCorta('2026-11-09'), fechaLarga('2026-11-15')],
       saneo: [sanear(null), sanear({ productos: 'x' }), sanear({ productos: [null, { nombre: ' ' }, { nombre: 'Sal', costo: '0,45', conteos: [{ fecha: 'mal', stock: 1 }, { fecha: '2026-11-02', stock: '3' }, { fecha: '2026-11-01', stock: 5 }] }] })] };
@@ -63,7 +63,7 @@ function servir() {
   assert.strictEqual(r.quieto.estado, 'bien');
   assert.deepStrictEqual([r.guia.estado, r.guia.sugerido], ['pedir', 40], 'ejemplo de la guía');
   assert.deepStrictEqual([r.atraso.estado, r.atraso.atraso], ['camino', 3]);
-  assert.deepStrictEqual(r.nums, [1.5, 1.5, 1234.5, 1234.5, null, null, null, 12, 1234567]);
+  assert.deepStrictEqual(r.nums, [1.5, 1.5, 1234.5, 1234.5, null, null, null, 12, 1234567, 1500, 12000, 0.5, 1.125]);
   assert.deepStrictEqual(r.dinero, ['$1.234,50', '$0,00', 'Bs 4.400,00', '2,5', '40', '1.234']);
   assert.deepStrictEqual(r.fechas, ['9 nov', 'domingo 15 de noviembre']);
   assert.strictEqual(r.saneo[0], null); assert.strictEqual(r.saneo[1], null);
@@ -151,7 +151,7 @@ function servir() {
   const enlace = await pg.locator('a[data-acc="wa"]').first().getAttribute('href');
   assert.ok(enlace.startsWith('https://wa.me/584121234567?text='));
   const msj = decodeURIComponent(enlace.split('?text=')[1]);
-  assert.strictEqual(msj, 'Hola, La Central. Pedido de Abasto Prueba:\n- 40 × Harina <b>PAN</b>\nTotal estimado: $44,00');
+  assert.strictEqual(msj, 'Hola, La Central. Pedido de Abasto Prueba:\n- 40 × Harina <b>PAN</b> a $1,10 = $44,00\nTotal estimado: $44,00');
   await pg.click('[data-acc="copiar"]');
   assert.strictEqual(await pg.evaluate(() => navigator.clipboard.readText()), msj, 'Copiar pedido');
 
@@ -316,7 +316,7 @@ function servir() {
   const ve = await texto(p6, '#vista');
   assert.ok(ve.includes('Alcanza para 1 de 4 productos') && ve.includes('Te quedan $21,00') && ve.includes('NO ALCANZA HOY') && ve.includes('Harina de maíz 1 kg'), ve);
   assert.strictEqual(decodeURIComponent((await p6.locator('a[data-acc="wa"]').getAttribute('href')).split('?text=')[1]),
-    'Hola, Mayorista El Trigal. Pedido de Bodega de ejemplo:\n- 10 × Café 250 g\nTotal estimado: $29,00');
+    'Hola, Mayorista El Trigal. Pedido de Bodega de ejemplo:\n- 10 × Café 250 g a $2,90 = $29,00\nTotal estimado: $29,00');
   assert.ok((await texto(p6, '.heroe')).includes('Con tu plata de hoy $29,00 de $218,30'));
   await p6.fill('#presu', '100'); await p6.press('#presu', 'Enter');
   assert.strictEqual(await p6.evaluate(() => plan().total), 78.5, 'café, harina y huevos: 29 + 22 + 27,5');
@@ -326,6 +326,39 @@ function servir() {
   assert.strictEqual(await p6.evaluate(() => S.presupuesto), undefined);
   await p6.evaluate(() => { S.presupuesto = { monto: 50, moneda: 'usd', fecha: '2026-11-11' }; pintar(); });
   assert.strictEqual(await p6.inputValue('#presu'), '', 'la plata de ayer no cuenta hoy');
+  await p6.evaluate(() => { S.tasa = 100; monedaPresu = 'bs'; pintar(); });
+  await p6.fill('#presu', '1.500'); await p6.press('#presu', 'Enter');
+  assert.deepStrictEqual(await p6.evaluate(() => [S.presupuesto.monto, S.presupuesto.moneda]), [1500, 'bs'], '"1.500" bolívares son mil quinientos');
+  assert.strictEqual(await p6.inputValue('#presu'), '1.500');
+
+  // Orden de compra editable: cantidad y precio por producto, quitar, volver a poner y agregar
+  const p7 = await nuevo('2026-11-12'); await p7.goto(BASE); await p7.click('[data-acc="bienSaltar"]');
+  const waTrigal = async () => decodeURIComponent((await p7.locator('article[data-prov="Mayorista El Trigal"] a[data-acc="wa"]').getAttribute('href')).split('?text=')[1]);
+  await p7.click('[aria-label="Cambiar cantidad o precio de Café 250 g"]');
+  await p7.fill('#oCant', '3'); await p7.fill('#oPrecio', '3,10'); await p7.click('#fLinea button[type="submit"]');
+  assert.ok((await waTrigal()).includes('- 3 × Café 250 g a $3,10 = $9,30'), 'la orden usa la cantidad y el precio del dueño');
+  assert.strictEqual(await p7.evaluate(() => S.productos.find(p => p.nombre === 'Café 250 g').costo), 3.1, 'el precio queda como costo');
+  await p7.click('[aria-label="Cambiar cantidad o precio de Café 250 g"]');
+  await p7.click('[data-acc="quitarLinea"]');
+  assert.ok((await texto(p7, '#vista')).includes('QUITASTE DEL PEDIDO'));
+  assert.ok(!(await waTrigal()).includes('Café'), 'lo quitado no va en el mensaje');
+  await p7.reload();
+  assert.ok((await texto(p7, '#vista')).includes('QUITASTE DEL PEDIDO'), 'los cambios del día se guardan');
+  await p7.click('[data-acc="sugeridoLinea"]');
+  assert.ok(!(await texto(p7, '#vista')).includes('QUITASTE DEL PEDIDO'));
+  assert.ok((await waTrigal()).includes('- 10 × Café 250 g a $3,10 = $31,00'));
+  await p7.click('[data-acc="agregarLinea"][data-prov="Mayorista El Trigal"]');
+  await p7.click('[aria-label="Agregar Jabón en barra"]');
+  await p7.fill('#oCant', '24'); await p7.click('#fLinea button[type="submit"]');
+  assert.ok((await waTrigal()).includes('- 24 × Jabón en barra a $0,70 = $16,80'));
+  assert.ok((await texto(p7, '#vista')).includes('Agregado por ti'));
+  await p7.click('[aria-label="Cambiar cantidad o precio de Jabón en barra"]');
+  await p7.fill('#oPrecio', ''); await p7.click('#fLinea button[type="submit"]');
+  assert.ok((await waTrigal()).includes('(sin contar 1 producto sin precio)'));
+  assert.ok((await texto(p7, '#vista')).includes('1 producto no tiene precio'));
+  await p7.click('article[data-prov="Mayorista El Trigal"] [data-acc="yaPedi"]');
+  assert.strictEqual(await p7.evaluate(() => Object.keys(ordenHoy()).length), 0, 'Ya lo pedí limpia los cambios');
+  await p7.context().close();
 
   // Lista de precios de venta: costo + 30 % por defecto, redondeado a 5 céntimos y a 1 Bs
   await p6.click('[data-tab="productos"]'); await p6.click('[data-acc="verPrecios"]');
