@@ -312,7 +312,7 @@ details[open] summary{margin-bottom:12px}
 
 <script>
 'use strict';
-var KEY='reponer.v1', K_BIEN='reponer.bienvenida', K_TEMA='reponer.tema', VERSION='3.1', SEGURIDAD=2, DIAS_AVISO=5, GANANCIA=30;
+var KEY='reponer.v1', K_BIEN='reponer.bienvenida', K_TEMA='reponer.tema', VERSION='3.2', SEGURIDAD=2, DIAS_AVISO=5, GANANCIA=30;
 var SITIO='https://jasu0906.github.io/claude-trabaja-/';
 var CONTACTO=window.REPONER_CONTACTO||{};
 
@@ -322,13 +322,15 @@ function sumarDias(iso,n){ var d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getU
 function dias(a,b){ return Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/864e5); }
 function esFecha(s){ return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!isNaN(Date.parse(s+'T00:00:00Z')); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
-/* Lee un número escrito con coma o con punto ("1,5", "1.5", "1.234,50"). Devuelve def si no es un número válido o es negativo. */
+/* Lee un número escrito con coma o con punto ("1,5", "1.5", "1.234,50"). Un solo punto seguido de tres cifras es de miles,
+   como se escribe en Venezuela: "1.500" es mil quinientos y "12.000" es doce mil. Devuelve def si no es un número válido o es negativo. */
 function num(v,def){
+  if(typeof v==='number') return isFinite(v)&&v>=0?v:def;
   var s=String(v==null?'':v).replace(/[^\d.,-]/g,''); if(!s||s.indexOf('-')>-1) return def;
   var c=s.lastIndexOf(','), p=s.lastIndexOf('.');
   if(c>-1&&p>-1) s=c>p?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');
   else if(c>-1) s=s.split(',').length>2?s.replace(/,/g,''):s.replace(',','.');
-  else if(s.split('.').length>2) s=s.replace(/\./g,'');
+  else if(s.split('.').length>2||/^[1-9]\d{0,2}\.\d{3}$/.test(s)) s=s.replace(/\./g,'');
   var n=parseFloat(s); return isFinite(n)&&n>=0?n:def;
 }
 function miles(n,dec){ var f=Math.abs(n).toFixed(dec).split('.'); f[0]=f[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.'); return (n<0?'−':'')+f[0]+(dec?','+f[1]:''); }
@@ -432,6 +434,8 @@ function sanear(o){
     q.movs.sort(function(a,b){ return a.fecha<b.fecha?-1:a.fecha>b.fecha?1:0; });
     r.fiado.push(q);
   });
+  var od=objeto(o.orden), lo=objeto(od.lineas);
+  if(esFecha(od.fecha)){ r.orden={fecha:od.fecha,lineas:{}}; Object.keys(lo).forEach(function(id){ var c=num(objeto(lo[id]).cant,null); if(c!==null) r.orden.lineas[id]={cant:c}; }); }
   var pr=objeto(o.presupuesto); if(esFecha(pr.fecha)&&num(pr.monto,0)>0) r.presupuesto={monto:num(pr.monto,0),moneda:pr.moneda==='bs'?'bs':'usd',fecha:pr.fecha};
   return r;
 }
@@ -456,22 +460,33 @@ function plata(){
   return {usd:p.monto,monto:p.monto,moneda:'usd'};
 }
 function urgencia(x){ return x.a.estado==='agotado'?-1:(x.a.cobertura==null?0:x.a.cobertura); }
+/* Cambios que el dueño hizo hoy a la orden de compra: {id del producto: {cant}}. Cantidad 0 es un producto quitado. */
+function ordenHoy(){ return S.orden&&S.orden.fecha===hoyISO()?S.orden.lineas:{}; }
+function cambiarLinea(id,c){ var h=hoyISO(); if(!S.orden||S.orden.fecha!==h) S.orden={fecha:h,lineas:{}}; if(c==null) delete S.orden.lineas[id]; else S.orden.lineas[id]={cant:c}; }
 function plan(){
-  var h=hoyISO(), items=[], pl=plata(), g={}, fuera=[], total=0, completo=0;
-  S.productos.forEach(function(p){ var a=analizar(p,S,h); if(a.estado==='agotado'||a.estado==='pedir'){ items.push({p:p,a:a,cant:a.sugerido}); completo+=a.sugerido*p.costo; } });
+  var h=hoyISO(), items=[], pl=plata(), g={}, fuera=[], quitados=[], total=0, completo=0, ov=ordenHoy(), sinPrecio=0;
+  S.productos.forEach(function(p){ var a=analizar(p,S,h), o=ov[p.id];
+    if(a.estado==='agotado'||a.estado==='pedir') items.push(o?{p:p,a:a,cant:o.cant,fijo:true}:{p:p,a:a,cant:a.sugerido});
+    else if(o&&o.cant>0) items.push({p:p,a:a,cant:o.cant,fijo:true,agregado:true}); });
+  items.forEach(function(x){ completo+=(x.fijo?x.cant:x.a.sugerido)*x.p.costo; });
   if(pl){
     items.sort(function(x,y){ return urgencia(x)-urgencia(y)||(x.p.nombre<y.p.nombre?-1:1); });
-    var resto=pl.usd, hubo=true; items.forEach(function(x){ x.cant=0; });
-    while(hubo){ hubo=false; items.forEach(function(x){ var e=Math.max(1,x.p.empaque||1), c=e*x.p.costo;
+    var resto=pl.usd, hubo=true; items.forEach(function(x){ if(x.fijo) resto-=x.cant*x.p.costo; else x.cant=0; });
+    while(hubo){ hubo=false; items.forEach(function(x){ if(x.fijo) return; var e=Math.max(1,x.p.empaque||1), c=e*x.p.costo;
       if(x.cant+e<=x.a.sugerido&&c<=resto+1e-9){ x.cant+=e; resto-=c; hubo=true; } }); }
   }
-  items.forEach(function(x){ if(x.cant>0){ var k=x.p.proveedor||'Sin proveedor'; (g[k]=g[k]||[]).push(x); total+=x.cant*x.p.costo; } if(x.cant<x.a.sugerido) fuera.push(x); });
-  return {grupos:g,fuera:fuera,total:total,completo:completo,plata:pl,n:items.length};
+  items.forEach(function(x){
+    if(x.cant>0){ var k=x.p.proveedor||'Sin proveedor'; (g[k]=g[k]||[]).push(x); total+=x.cant*x.p.costo; if(!(x.p.costo>0)) sinPrecio++; }
+    if(x.fijo){ if(x.cant===0) quitados.push(x); } else if(x.cant<x.a.sugerido) fuera.push(x); });
+  return {grupos:g,fuera:fuera,quitados:quitados,total:total,completo:completo,plata:pl,n:items.filter(function(x){return !x.agregado;}).length,sinPrecio:sinPrecio};
 }
 function pedidos(){ return plan().grupos; }
+/* Mensaje para el proveedor: cada línea con su precio por unidad y su total. Lo que no tiene precio va sin él y se avisa en el total. */
 function mensaje(prov,items){
-  var total=0, l=items.map(function(x){ total+=x.cant*x.p.costo; return '- '+cant(x.cant)+' × '+x.p.nombre; });
-  return 'Hola, '+prov+'. Pedido'+(S.bodega?' de '+S.bodega:'')+':\n'+l.join('\n')+'\nTotal estimado: '+usd(total);
+  var total=0, sin=0, l=items.map(function(x){ var c=x.p.costo;
+    if(!(c>0)){ sin++; return '- '+cant(x.cant)+' × '+x.p.nombre; }
+    total+=x.cant*c; return '- '+cant(x.cant)+' × '+x.p.nombre+' a '+usd(c)+' = '+usd(x.cant*c); });
+  return 'Hola, '+prov+'. Pedido'+(S.bodega?' de '+S.bodega:'')+':\n'+l.join('\n')+'\nTotal estimado: '+usd(total)+(sin?' (sin contar '+pl(sin,'producto sin precio','productos sin precio')+')':'');
 }
 /* Precio de venta: costo más el % de ganancia (el del producto o el general). El dólar se redondea hacia arriba a 5 céntimos y el bolívar a 1 Bs. */
 function gananciaDe(p){ return p.ganancia!=null?p.ganancia:S.ganancia; }
@@ -491,6 +506,33 @@ function hojaPrecios(){
       (sin?'<p class="nota">'+pl(sin,'producto no aparece','productos no aparecen')+' porque no '+(sin===1?'tiene':'tienen')+' costo.</p>':'')+
       '<div class="fila-b" style="margin-top:14px"><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text='+encodeURIComponent(mensajePrecios())+'">'+ic('chat','s')+'Enviar por WhatsApp</a><button class="btn sec" data-acc="copiarPrecios">'+ic('copiar','s')+'Copiar lista</button></div>'
     :'<p class="sub">Para calcular precios, escribe el costo de tus productos. Abre cada producto en la pestaña Productos.</p><button class="btn ancho" data-acc="cerrar">Entendido</button>'));
+}
+function hojaLinea(id){
+  var p=prod(id); if(!p) return; var x=null, P=plan();
+  Object.keys(P.grupos).forEach(function(k){ P.grupos[k].forEach(function(y){ if(y.p===p) x=y; }); });
+  P.quitados.concat(P.fuera).forEach(function(y){ if(!x&&y.p===p) x=y; });
+  var a=x?x.a:analizar(p,S,hoyISO()), c=x&&x.cant>0?x.cant:(a.sugerido>0?a.sugerido:Math.max(1,p.empaque||1)), cambiado=!!ordenHoy()[id];
+  abrir('<form id="fLinea" data-id="'+p.id+'" novalidate><div class="hoja-cab"><h2>'+esc(p.nombre)+'</h2><button type="button" class="cerrar" data-acc="cerrar" aria-label="Cerrar">'+ic('cerrar')+'</button></div>'+
+    '<p class="sub">'+esc(p.proveedor||'Sin proveedor')+(a.sugerido>0?' · REPIQ sugiere '+cant(a.sugerido):'')+'</p>'+
+    '<div class="campos"><label class="campo">Cantidad<input id="oCant" data-foco inputmode="decimal" autocomplete="off" value="'+String(c).replace('.',',')+'"></label>'+
+    '<label class="campo">Precio por unidad ($)<input id="oPrecio" inputmode="decimal" autocomplete="off" value="'+(p.costo>0?miles(p.costo,2):'')+'" placeholder="0,00"><small>Queda guardado como el costo del producto.</small></label></div>'+
+    '<div class="fila-b" style="margin-top:14px"><button class="btn" type="submit">Guardar</button>'+(x&&x.cant>0?'<button type="button" class="btn pel" data-acc="quitarLinea" data-id="'+p.id+'">Quitar del pedido</button>':'')+'</div>'+
+    (cambiado&&a.sugerido>0?'<button type="button" class="btn sec ancho" style="margin-top:10px" data-acc="sugeridoLinea" data-id="'+p.id+'">Volver a lo que sugiere REPIQ</button>':'')+'</form>');
+}
+function hojaAgregar(k){
+  var en={}, P=plan(); (P.grupos[k]||[]).forEach(function(x){ en[x.p.id]=1; });
+  var l=S.productos.filter(function(p){ return !en[p.id]&&(p.proveedor||'Sin proveedor')===k; }).sort(function(a,b){ return sinTildes(a.nombre)<sinTildes(b.nombre)?-1:1; });
+  abrir('<div class="hoja-cab"><h2>Agregar a '+esc(k)+'</h2><button class="cerrar" data-acc="cerrar" aria-label="Cerrar" data-foco>'+ic('cerrar')+'</button></div>'+
+    (l.length?'<div class="tarjeta">'+l.map(function(p){ return '<div class="item"><div class="t"><b>'+esc(p.nombre)+'</b><small>'+(p.costo>0?usd(p.costo)+' por unidad':'Sin precio')+'</small></div><button class="mini pri" data-acc="linea" data-id="'+p.id+'" aria-label="Agregar '+esc(p.nombre)+'">Agregar</button></div>'; }).join('')+'</div>'
+      :'<p class="sub">Todos los productos de este proveedor ya están en el pedido. Para pedir uno nuevo, agrégalo en la pestaña Productos.</p>'));
+}
+function guardarLinea(f){
+  var p=prod(f.dataset.id); if(!p){ cerrar(); return; }
+  var ic1=$('oCant'), ip=$('oPrecio'), c=num(ic1.value,null), pt=ip.value.trim(), pr=pt===''?0:num(pt,null);
+  if(c===null){ ic1.classList.add('mal'); ic1.focus(); toast('Escribe la cantidad solo con números.','alerta'); return; }
+  if(pr===null){ ip.classList.add('mal'); ip.focus(); toast('Escribe el precio solo con números.','alerta'); return; }
+  cambiarLinea(p.id,Math.round(c*10)/10); p.costo=Math.round(pr*100)/100; S.ejemplo=false;
+  var ok=guardar(); cerrar(); pintar(); if(ok) toast(c>0?'Pedido cambiado: '+cant(c)+' × '+p.nombre:'Quitado del pedido: '+p.nombre);
 }
 function diasUso(n){ var h=hoyISO(); return (S.registro.dias||[]).filter(function(d){ var x=dias(d,h); return x>=0&&x<n; }).length; }
 function informe(){
@@ -584,6 +626,7 @@ function tarjetaPlata(P){
     var sobra=P.plata.usd-P.total, entra=P.n-P.fuera.filter(function(x){return x.cant===0;}).length;
     nota=P.fuera.length?'Alcanza para '+entra+' de '+P.n+' productos. Va primero lo agotado y lo que se acaba antes; lo demás queda en “No alcanza hoy”.':'Te alcanza para todo el pedido.';
     if(sobra>0.004) nota+=' Te quedan '+usd(sobra)+(S.tasa>0?' ('+bs(sobra*S.tasa)+')':'')+'.';
+    else if(sobra<-0.004) nota='Con tus cambios, el pedido pasa tu plata de hoy por '+usd(-sobra)+'.';
   } else if(mon==='bs'&&!(S.tasa>0)) nota='Para usar bolívares, escribe la tasa del día en Ajustes.';
   else nota='Escribe cuánto tienes para comprar y REPIQ arma el pedido que más te rinde. Si lo dejas vacío, pide todo lo sugerido.';
   var pct=P.plata&&P.completo>0?Math.min(100,Math.round(P.total/P.completo*100)):0;
@@ -652,18 +695,23 @@ function vistaPedido(an){
     (ped.length?tarjetaPlata(P):'');
   ks.forEach(function(k){
     var t=0, tel=String(S.telefonos[k]||'').replace(/\D/g,'');
-    var filas=g[k].map(function(x){ t+=x.cant*x.p.costo;
-      return '<div class="item"><div class="t"><b>'+esc(x.p.nombre)+'</b><small><span class="pill '+x.a.estado+'">'+etiqueta(x.a.estado)+'</span>'+(x.a.estado==='agotado'?'No queda nada':quedan(x)+', '+cubre(x.a))+'</small></div>'+
-        '<div class="cant"><b>'+cant(x.cant)+'</b><small>'+(x.cant<x.a.sugerido?'de '+cant(x.a.sugerido)+' · ':'')+usd(x.cant*x.p.costo)+'</small></div></div>'; }).join('');
+    var sinP=0, filas=g[k].map(function(x){ t+=x.cant*x.p.costo; if(!(x.p.costo>0)) sinP++;
+      return '<div class="item" style="flex-wrap:wrap"><div class="t"><b>'+esc(x.p.nombre)+'</b><small>'+(x.agregado?'<span class="pill bien">Agregado por ti</span>':'<span class="pill '+x.a.estado+'">'+etiqueta(x.a.estado)+'</span>'+(x.a.estado==='agotado'?'No queda nada':quedan(x)+', '+cubre(x.a)))+'</small></div>'+
+        '<div class="cant"><b>'+cant(x.cant)+'</b><small>'+(x.fijo&&!x.agregado&&x.cant!==x.a.sugerido?'sugerido '+cant(x.a.sugerido)+' · ':x.cant<x.a.sugerido?'de '+cant(x.a.sugerido)+' · ':'')+(x.p.costo>0?usd(x.p.costo)+' c/u · '+usd(x.cant*x.p.costo):'sin precio')+'</small></div>'+
+        '<button class="mini" data-acc="linea" data-id="'+x.p.id+'" aria-label="Cambiar cantidad o precio de '+esc(x.p.nombre)+'">Cambiar</button></div>'; }).join('');
     var min=num(S.minimos[k],0);
     html+='<article class="tarjeta" data-prov="'+esc(k)+'"><div class="prov-cab"><span class="avatar" aria-hidden="true">'+esc(iniciales(k))+'</span><div><h2>'+esc(k)+'</h2><small>'+pl(g[k].length,'producto','productos')+' · '+usd(t)+(S.tasa>0?' · '+bs(t*S.tasa):'')+'</small></div></div>'+filas+
+      (sinP?'<p class="minimo">'+(sinP===1?'1 producto no tiene precio y no entra en el total.':sinP+' productos no tienen precio y no entran en el total.')+' Toca Cambiar para ponérselo.</p>':'')+
       (min>0&&t<min?'<p class="minimo">Faltan '+usd(min-t)+' para el pedido mínimo de '+usd(min)+' de este proveedor.</p>':'')+
       '<div class="prov-pie"><a class="btn ancho" data-acc="wa" data-prov="'+esc(k)+'" target="_blank" rel="noopener" href="https://wa.me/'+tel+'?text='+encodeURIComponent(mensaje(k,g[k]))+'">'+ic('chat')+'Enviar por WhatsApp</a>'+
       '<div class="fila-b"><button class="btn sec" data-acc="copiar" data-prov="'+esc(k)+'" aria-label="Copiar pedido de '+esc(k)+'">'+ic('copiar','s')+'Copiar</button><button class="btn '+(enviado[k]?'':'sec')+'" data-acc="yaPedi" data-prov="'+esc(k)+'">'+ic('check','s')+'Ya lo pedí</button></div>'+
+      '<button class="btn sec ancho" data-acc="agregarLinea" data-prov="'+esc(k)+'">Agregar otro producto</button>'+
       (enviado[k]?'<p class="ayuda">¿Ya lo enviaste? Toca “Ya lo pedí” para no pedirlo dos veces.</p>':'')+'</div></article>';
     if(!tel) sinTel++;
   });
   if(sinTel) html+='<p class="nota">'+ic('chat','s')+' Guarda el WhatsApp de tus proveedores en Ajustes y el botón abrirá directo su chat.</p>';
+  if(P.quitados.length) html+='<h2 class="seccion">Quitaste del pedido</h2><div class="tarjeta">'+P.quitados.map(function(x){
+    return '<div class="item"><div class="t"><b>'+esc(x.p.nombre)+'</b><small>'+esc(x.p.proveedor||'Sin proveedor')+' · REPIQ sugiere '+cant(x.a.sugerido)+'</small></div><button class="mini" data-acc="sugeridoLinea" data-id="'+x.p.id+'" aria-label="Volver a poner '+esc(x.p.nombre)+'">Volver a poner</button></div>'; }).join('')+'</div>';
   if(P.plata&&P.fuera.length) html+='<h2 class="seccion">No alcanza hoy</h2><div class="tarjeta">'+P.fuera.map(function(x){ var falta=x.a.sugerido-x.cant;
     return '<div class="item fuera"><div class="t"><b>'+esc(x.p.nombre)+'</b><small>'+esc(x.p.proveedor||'Sin proveedor')+' · '+(x.cant?'faltan '+cant(falta)+' para lo sugerido':'no entró en el pedido')+'</small></div><div class="cant"><b>'+cant(falta)+'</b><small>'+usd(falta*x.p.costo)+'</small></div></div>'; }).join('')+'</div>';
   if(cam.length) html+='<h2 class="seccion">En camino</h2><div class="tarjeta">'+cam.map(function(x){ var q=x.p.pendiente;
@@ -844,9 +892,13 @@ document.addEventListener('click',function(ev){
   else if(a==='verLlego'){ var caja=document.querySelector('[data-llego-caja="'+id+'"]'); if(caja){ caja.hidden=false; t.hidden=true; (borrador[id]=borrador[id]||{}).abierto=true; var il=$('llego-'+id); if(il) il.focus(); } }
   else if(a==='wa'){ enviado[k]=true; setTimeout(function(){ if(tab==='pedido') pintar(); },600); }
   else if(a==='copiar'){ var its=pedidos()[k]; if(its) copiar(mensaje(k,its),'Pedido copiado'); }
+  else if(a==='linea'){ hojaLinea(id); }
+  else if(a==='agregarLinea'){ hojaAgregar(k); }
+  else if(a==='quitarLinea'||a==='sugeridoLinea'){ var pq=prod(id); if(!pq) return; cambiarLinea(id,a==='quitarLinea'?0:null); cerrar();
+    if(guardar()) toast(a==='quitarLinea'?'Quitado del pedido: '+pq.nombre:'Vuelve lo sugerido: '+pq.nombre); pintar(); }
   else if(a==='yaPedi'){
     var lista=pedidos()[k]||[], h0=hoyISO(); if(!lista.length) return;
-    lista.forEach(function(x){ x.p.pendiente={fecha:h0,cantidad:x.cant}; });
+    lista.forEach(function(x){ x.p.pendiente={fecha:h0,cantidad:x.cant}; if(S.orden) delete S.orden.lineas[x.p.id]; });
     S.registro.pedidos++; delete enviado[k]; if(guardar()) toast('Anotado. Cuando llegue, toca “Llegó”.'); pintar();
   }
   else if(a==='llego'||a==='cancelarPed'){
@@ -950,6 +1002,7 @@ document.addEventListener('change',function(ev){
 });
 document.addEventListener('submit',function(ev){
   if(ev.target.id==='fFiado'){ ev.preventDefault(); anotarFiado('fio'); return; }
+  if(ev.target.id==='fLinea'){ ev.preventDefault(); guardarLinea(ev.target); return; }
   if(ev.target.id!=='fProd') return; ev.preventDefault();
   var id=ev.target.dataset.id, nombre=$('pNombre').value.trim(), err=$('ePNombre');
   var repetido=S.productos.filter(function(x){ return x.id!==id&&x.nombre.toLowerCase()===nombre.toLowerCase(); })[0];
